@@ -1,4 +1,4 @@
-"""视觉插件模块（v2.7：仅右上角固定角标 ornament 保持启用；watermark / marginalia / line_boxes 已封存，代码保留但不默认调用）。
+"""视觉插件模块（v2.14：主打宋画工笔白描配画 baimiao，支持天地双势多层叠合与亚像素 93.34 px 锚定；ornament / watermark / marginalia / line_boxes 均已封存，代码保留但不默认调用）。
 
 本模块包含两大独立插件功能（默认均关闭，底色固定为纯粹实色，按需在配置中引用启用）：
 1. 插件一：背景装帧异化插件（二合一整体方案：大字藏锋右下角对称底字 + 右上角固定 40×140 px 装饰角标，默认 bamboo_moon 瘦竹新月）
@@ -309,26 +309,28 @@ def build_marginalia(font, marg_cfg, x0):
     )
 
 
-# ---------------- 插件三（v2.13 新增）：宋画工笔白描配画无损抠底合成 ----------------
+# ---------------- 宋画工笔白描配画无损抠底合成（v2.14：支持天地双势多图层与亚像素 93.34 px 锚定） ----------------
 BAIMIAO = {
     "color": "#FFFFFF",       # 主色纯白（允许在 #FFFFFF 与 #F9C06A 间按画面明暗层次自由调节透明度）
-    "opacity": 0.80,          # 主笔触推荐 0.65~0.85；远景/雨雪等可自由降透表现虚实
-    "top_px": 93.34,          # 主体天头基准线（与主左轴 x0 等距；飞雪/雨丝/细梢可微探）
-    "height_px": 600,         # 目标渲染高度（按每首诗留白空间自动或手动设定）
-    "bleed_right": True,      # 生长/流动型意象自画布右缘 1440 px 出血探入；独立物件设为 False 收于 1346.66 px 内
+    "opacity": 0.80,          # 主笔触推荐 0.65~0.85；底部远景/雨雪等可自由降透（如 0.20~0.45）表现虚实
+    "anchor": "top",          # "top"（上方主景）、"bottom"（下方衬景）或 "free"（全画布自由穿插）
+    "top_px": 93.34,          # anchor="top" 时上缘天头基准线（严格对齐 x0 = 93.34 px）
+    "bottom_px": 93.34,       # anchor="bottom" 时默认距底边距（93.34 px）；bleed_bottom=True 时直接贴底 1920 px
+    "height_px": 600,         # 目标渲染高度（也可指定 width_px）
+    "width_px": None,         # 可选：按宽定高（底部横幅远景常用）
+    "bleed_right": True,      # 右侧出血至 1440 px；False 时默认收于主右轴 1346.66 px（或由 right_px / left_px 指定）
+    "bleed_bottom": False,    # anchor="bottom" 且为 True 时直接从画布最底缘 1920 px 出血
+    "left_px": None,          # 可选：显式指定左缘 x 坐标
+    "right_px": None,         # 可选：显式指定右缘距画布右边距离
     "boost": 1.28,            # 缩图后细线亮度微补系数
 }
 
 
-def apply_baimiao_overlay(base_img, baimiao_cfg, x0=93.34, base_dir="."):
-    """将白底黑墨的宋代工笔白描长卷/小景无损提取笔触 Alpha 并着色叠合到成品图上。
-    baimiao_cfg: 字符串（图片路径）或字典 {image, color, opacity, top_px, height_px, bleed_right, boost, accent_color}。
-    """
-    if not baimiao_cfg:
-        return base_img
+def _apply_single_baimiao(base_img, baimiao_cfg, x0=93.34, base_dir=".", opacity_scale=1.0):
     import os
     import numpy as np
     from PIL import Image
+    from scipy import ndimage
 
     cfg = dict(BAIMIAO)
     if isinstance(baimiao_cfg, str):
@@ -346,7 +348,6 @@ def apply_baimiao_overlay(base_img, baimiao_cfg, x0=93.34, base_dir="."):
     art = Image.open(img_path).convert("L")
     aw, ah = art.size
     arr_g = np.asarray(art, dtype=np.float32)
-    # 清理纯白底噪并提取细腻毛笔提按层次
     ink_raw = np.clip((244.0 - arr_g) / 195.0, 0.0, 1.0)
     ink_raw = np.power(ink_raw, 0.78)
     ys, xs = np.where(ink_raw > 0.08)
@@ -357,24 +358,66 @@ def apply_baimiao_overlay(base_img, baimiao_cfg, x0=93.34, base_dir="."):
     x_max = aw if cfg.get("bleed_right", True) else int(xs.max()) + 1
     ink_crop = ink_raw[y_min:y_max, x_min:x_max]
 
-    target_h = int(round(float(cfg.get("height_px", BAIMIAO["height_px"]))))
-    target_w = int(round(target_h * ink_crop.shape[1] / ink_crop.shape[0]))
-    right_anchor = T.OUT_W if cfg.get("bleed_right", True) else int(round(T.OUT_W - x0))
-    if right_anchor - target_w < x0:
-        target_w = int(round(right_anchor - x0))
+    if cfg.get("width_px"):
+        target_w = int(round(float(cfg["width_px"])))
         target_h = int(round(target_w * ink_crop.shape[0] / ink_crop.shape[1]))
+    else:
+        target_h = int(round(float(cfg.get("height_px", BAIMIAO["height_px"]))))
+        target_w = int(round(target_h * ink_crop.shape[1] / ink_crop.shape[0]))
+
+    if cfg.get("left_px") is not None:
+        paste_x = float(cfg["left_px"])
+    else:
+        if cfg.get("right_px") is not None:
+            right_anchor = T.OUT_W - float(cfg["right_px"])
+        else:
+            right_anchor = float(T.OUT_W) if cfg.get("bleed_right", True) else float(T.OUT_W - x0)
+        if cfg.get("anchor", "top") == "top" and right_anchor - target_w < x0:
+            target_w = int(round(right_anchor - x0))
+            target_h = int(round(target_w * ink_crop.shape[0] / ink_crop.shape[1]))
+        paste_x = right_anchor - target_w
+
+    if cfg.get("anchor", "top") == "bottom":
+        if cfg.get("bleed_bottom", False):
+            paste_y = float(T.OUT_H - target_h)
+        else:
+            paste_y = float(T.OUT_H) - float(cfg.get("bottom_px", x0)) - target_h
+    elif cfg.get("anchor") == "free" and cfg.get("center_y_px") is not None:
+        paste_y = float(cfg["center_y_px"]) - target_h / 2.0
+    else:
+        paste_y = float(cfg.get("top_px", x0))
 
     im_m = Image.fromarray((ink_crop * 255.0).astype(np.uint8), mode="L").resize((target_w, target_h), Image.Resampling.LANCZOS)
     a = np.clip((np.asarray(im_m, dtype=np.float32) / 255.0) * float(cfg.get("boost", 1.28)), 0.0, 1.0)
 
+    # v2.14：亚像素平移确保 93.34 px 等小数锚点精确生效
+    ix, iy = int(np.floor(paste_x)), int(np.floor(paste_y))
+    fx, fy = paste_x - ix, paste_y - iy
+    pad_a = np.pad(a, ((1, 2), (1, 2)), mode="constant", constant_values=0.0)
+    shifted = np.clip(ndimage.shift(pad_a, shift=(fy, fx), order=1, mode="constant", cval=0.0), 0.0, 1.0)
+    sh, sw = shifted.shape
+
     hex_c = str(cfg.get("color", "#FFFFFF")).lstrip("#")
     rgb = tuple(int(hex_c[i:i+2], 16) for i in (0, 2, 4))
-    rgba = np.zeros((target_h, target_w, 4), dtype=np.uint8)
+    rgba = np.zeros((sh, sw, 4), dtype=np.uint8)
     rgba[:, :, 0:3] = rgb
-    rgba[:, :, 3] = np.clip(a * float(cfg.get("opacity", 0.80)) * 255.0, 0, 255).astype(np.uint8)
+    eff_op = float(cfg.get("opacity", 0.80)) * float(opacity_scale)
+    rgba[:, :, 3] = np.clip(shifted * eff_op * 255.0, 0, 255).astype(np.uint8)
 
-    paste_x = right_anchor - target_w
-    paste_y = int(round(float(cfg.get("top_px", x0))))
     ov = Image.new("RGBA", base_img.size, (0, 0, 0, 0))
-    ov.paste(Image.fromarray(rgba, mode="RGBA"), (paste_x, paste_y))
+    ov.paste(Image.fromarray(rgba, mode="RGBA"), (ix - 1, iy - 1))
     return Image.alpha_composite(base_img.convert("RGBA"), ov).convert("RGB")
+
+
+def apply_baimiao_overlay(base_img, baimiao_cfg, x0=93.34, base_dir=".", opacity_scale=1.0):
+    """将白底黑墨的宋代工笔白描无损提取笔触 Alpha 并着色叠合到成品图上。
+    支持单张配置（字符串或字典）或多图层列表（如 [[plugins.baimiao]] 实现天地双势上下叠合与暖金点睛）。
+    """
+    if not baimiao_cfg:
+        return base_img
+    if isinstance(baimiao_cfg, list):
+        out = base_img
+        for layer in baimiao_cfg:
+            out = _apply_single_baimiao(out, layer, x0=x0, base_dir=base_dir, opacity_scale=opacity_scale)
+        return out
+    return _apply_single_baimiao(base_img, baimiao_cfg, x0=x0, base_dir=base_dir, opacity_scale=opacity_scale)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""诗词图片排版：按诗词内容生成 1440×1920 的诗词图（v2.13 统一红底 #900202、1U=120px 纯网格纵向规范）。
+"""诗词图片排版：按诗词内容生成 1440×1920 的诗词图（v2.14 统一红底 #900202、1U=120px 纯网格纵向规范）。
 
 用法：
   python make_poem.py poems/绝句-春天停下了么.toml
@@ -30,7 +30,7 @@ from poemgrid.glyphs import Font                         # noqa: E402
 from poemgrid.check import check_copy_rules              # noqa: E402
 from poemgrid.layout import build, parse_line           # noqa: E402
 from poemgrid.measure import analyze_reference, mark_gaps, recheck  # noqa: E402
-from poemgrid.quote import build_quote, to_quote_svg    # noqa: E402
+from poemgrid.quote import QUOTE, build_quote, to_quote_svg  # noqa: E402
 from poemgrid.plugins import apply_baimiao_overlay    # noqa: E402
 from poemgrid.render import rasterize, to_svg           # noqa: E402
 
@@ -64,7 +64,8 @@ def report(cfg, lay, out_png, rows, marks, ref, mark_source, copy_chk=None, quot
     if quote_info:
         ql = quote_info["qlay"]
         q_bases = " / ".join(f"{b:.2f}" for b in ql["baselines"])
-        L.append(f"金句封面：{quote_info['png']}（{ql['source']}，{len(ql['lines'])} 行，字号 {ql['size']:.1f} px，基线 {q_bases}）")
+        align_txt = "，错开1格" if ql.get("align_mode") == "stagger_1cell" else ""
+        L.append(f"金句封面：{quote_info['png']}（{ql['source']}，{len(ql['lines'])} 行，字号 {ql['size']:.1f} px{align_txt}，基线 {q_bases}）")
     L.append("")
     L.append("一、版式（输出像素）")
     L.append(f"  主左轴 x0 = {lay['x0']:.2f}（固定按 16 字标准行对齐；本篇最宽一行字格宽 {lay['wmax']:.2f}）；"
@@ -232,6 +233,9 @@ def main():
         if qlay is not None:
             q_svg = to_quote_svg(qlay, font)
             q_img = rasterize(q_svg)
+            if baimiao_cfg and cfg.get("quote_baimiao", True):
+                q_scale = float(cfg.get("quote_baimiao_opacity_scale", QUOTE["baimiao_opacity_scale"]))
+                q_img = apply_baimiao_overlay(q_img, baimiao_cfg, x0=lay["x0"], base_dir=os.path.dirname(os.path.abspath(args.config)), opacity_scale=q_scale)
             q_png = os.path.join(args.out, f"{stem}_金句.png")
             q_img.save(q_png, optimize=False, compress_level=6)
             if args.svg:

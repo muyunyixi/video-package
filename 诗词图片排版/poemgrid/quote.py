@@ -1,13 +1,14 @@
-"""小红书瀑布流大字金句封面图生成模块（v2.13）。
+"""小红书瀑布流大字金句封面图生成模块（v2.14）。
 
 规范要点：
 - 触发逻辑：优先读取配置中的 `quote`（字符串或列表）；未指定时自动提取正文中 `[...]` 标黄金句。
-- 画布与底图：1440×1920，统一纯正朱红 `#900202` + 右上角固定 `40×140 px` `40%` 装饰角标（默认 `bamboo_moon`）。
+- 画布与底图：1440×1920，统一纯正朱红 `#900202`；v2.14 起默认关闭右上角固定角标（与正文图共用同套宋画白描底图 `plugins.baimiao`）。
 - 排版规则：无署名、保留标点；单行字符串自动按分句标点（，；。？！）拆行；
-  基准字号 `144.0 px`、行距 `1.5` 倍（`216.0 px`），若最宽行超出安全宽 `1120.0 px` 则等比微缩字号。
-- 水平对齐：沿用网格排混合边界（行首字格左缘，行尾汉字取字格外缘/标点取墨迹右缘）；
-  各行等长时整组统一左缘（上下同列严格对齐），不等长时每行各自居中。
-- 纵向重心：底部预留 `1U = 120.0 px`（等效在 `0~1800 px` 内垂直居中，重心精确上提 `60.0 px` 防下坠）。
+  基准字号严格锁死 `144.0 px`、行距 `1.5` 倍（`216.0 px`），仅在最宽行超出安全宽 `1120.0 px` 时等比微缩。
+- 水平对齐（v2.14）：沿用网格排混合边界（行首汉字取字格左缘/标点取墨迹，行尾标点统一按标准句号折算）；
+  两行等长且单行字符数 `<= 6`（如五言/四言+标点）时，自动上行左移 0.5 格、下行右移 0.5 格（相对错开 1.0 格 = 144 px）；
+  其余等长行统一左缘列对齐，不等长行每行各自居中；整块排好后按最左至最右墨迹在 720.00 px 绝对居中。
+- 纵向重心（v2.14）：取消底部 `1U` 上提，与正文统一在 `1920 px` 画布纯几何居中（`bottom_u = 0.0`）；复用白描底图时默认适度降透（`baimiao_opacity_scale = 0.60`），不抢 `144 px` 大字焦点。
 """
 
 import re
@@ -17,12 +18,15 @@ from . import plugins as P
 from . import template as T
 
 QUOTE = {
-    "font_size_px": 144.0,     # 1/10 画布宽；7 字 + 标点有效宽约 1104 px
+    "font_size_px": 144.0,     # 1/10 画布宽；全系列锁死 144 px（五言/七言字号绝对一致）
     "line_height": 1.5,        # 与正文 1.5 倍行距同源（144 × 1.5 = 216 px）
     "max_width_px": 1120.0,    # 左右至少各留 160 px 呼吸余白
-    "bottom_u": 1.0,           # 底部预留 1U = 120 px（等效在 0~1800 px 内垂直居中，上提 60 px）
+    "bottom_u": 0.0,           # v2.14：取消上提，与近体诗/宋词正文统一在 1920 px 画布纯几何居中
     "color": T.WHITE,
-    "default_ornament": "bamboo_moon",
+    "default_ornament": None,  # v2.14：封存右上角固定角标，默认关闭（与正文共用宋画白描底图）
+    "stagger_max_chars": 6,    # v2.14：两行等长且单行字符数 <= 6（如五言+标点）自动错开 1.0 格
+    "stagger_cells": 1.0,
+    "baimiao_opacity_scale": 0.60,  # v2.14：大字封面复用正文白描底图时的默认降透系数（可按画面审美微调）
 }
 
 # 按中文停顿标点拆分为带尾标点的分句
@@ -34,7 +38,6 @@ def _split_text_to_lines(text):
     s = (text or "").strip()
     if not s:
         return []
-    # 若用户已用换行显式分行，按换行拆
     if "\n" in s:
         return [ln.strip() for ln in s.splitlines() if ln.strip()]
     parts = [m.group(0).strip() for m in _SPLIT_CLAUSE.finditer(s) if m.group(0).strip()]
@@ -52,7 +55,6 @@ def resolve_quote_lines(cfg, lay):
         if lines:
             return lines, "按配置中的 quote 字段"
 
-    # 未指定 quote 时，自动提取正文中 [...] 标黄的片段
     yellows = lay.get("yellows") or []
     extracted = []
     for idx, ys in enumerate(yellows):
@@ -92,10 +94,26 @@ def build_quote(cfg, lay, font):
     top_to_base = line_h / 2.0 + font.beta * q_size
     baselines = [y_top + i * line_h + top_to_base for i in range(len(lines))]
 
-    # 3. 水平对齐：各行字数相同则统一左缘（列对齐），否则每行各自居中
+    # 3. 水平对齐（v2.14）：两行等长且单行字符数 <= 6 时自动错开 1.0 格；其余等长行统一左缘，不等长行各自居中
     cx = T.OUT_W / 2.0
     same_len = len({len(t) for t in lines}) == 1
-    if same_len:
+    stagger_opt = cfg.get("quote_stagger", "auto")
+    use_stagger = (
+        len(lines) == 2
+        and same_len
+        and (
+            stagger_opt is True
+            or (stagger_opt == "auto" and len(lines[0]) <= int(QUOTE["stagger_max_chars"]))
+        )
+    )
+    if use_stagger:
+        common_l = min(b[0] for b in raw_bnds)
+        common_r = max(b[1] for b in raw_bnds)
+        base_x = cx - (common_l + common_r) / 2.0
+        half_shift = float(QUOTE["stagger_cells"]) * q_size / 2.0
+        starts = [base_x - half_shift, base_x + half_shift]
+        align_mode = "stagger_1cell"
+    elif same_len:
         common_l = min(b[0] for b in raw_bnds)
         common_r = max(b[1] for b in raw_bnds)
         starts = [cx - (common_l + common_r) / 2.0] * len(lines)
@@ -108,7 +126,7 @@ def build_quote(cfg, lay, font):
         L.place(font, t, q_size, starts[i], baselines[i], axis=True, color=QUOTE["color"], role=f"金句第{i + 1}行")
         for i, t in enumerate(lines)
     ]
-    # v2.13：大字金句封面网格排好后，整块按最左至最右墨迹在画布中线 720 绝对居中
+    # v2.13/v2.14：大字金句封面网格排好后，整块按最左至最右墨迹在画布中线 720 绝对居中
     q_inks = [g["ink"] for el in els for g in el["glyphs"] if g["ink"]]
     if q_inks:
         q_dx = cx - (min(ik[0] for ik in q_inks) + max(ik[2] for ik in q_inks)) / 2.0
@@ -121,7 +139,7 @@ def build_quote(cfg, lay, font):
                 if g["ink"]:
                     g["ink"] = (g["ink"][0] + q_dx, g["ink"][1], g["ink"][2] + q_dx, g["ink"][3])
 
-    # 4. 右上角角标：优先沿用主图角标；若主图未启且未显式关闭，则默认用 40% 瘦竹新月
+    # 4. 右上角角标（v2.14 默认关闭；仅在配置显式开启 ornament 时启用）
     pcfg = cfg.get("plugins", {})
     orn_opt = pcfg.get("ornament", cfg.get("ornament", QUOTE["default_ornament"]))
     orn = lay.get("ornament") if lay.get("ornament") is not None else P.build_ornament(orn_opt, lay["x0"])
