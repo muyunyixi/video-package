@@ -159,7 +159,7 @@ def _normalize_align(val):
     raise ValueError(f"不认识的 body_align：{val}（写 auto / 自动、center / 居中、block / 块左齐居中 或 left / 左对齐）")
 
 
-def place(font, text, size, x_left, baseline, axis=True, color=T.WHITE, role="", yellow_cols=None):
+def place(font, text, size, x_left, baseline, axis=True, color=T.WHITE, role="", yellow_cols=None, opacity=1.0):
     cs, width = cells(font, text, size, axis)
     k = size / font.upm
     yellow_cols = yellow_cols or set()
@@ -175,7 +175,7 @@ def place(font, text, size, x_left, baseline, axis=True, color=T.WHITE, role="",
                                          px + g["xmax"] * k, baseline - g["ymin"] * k),
         ))
     return dict(role=role, text=text, size=size, x_left=x_left, width=width,
-                baseline=baseline, color=color, glyphs=glyphs)
+                baseline=baseline, color=color, opacity=opacity, glyphs=glyphs)
 
 
 # ---------------- 纵向 ----------------
@@ -237,8 +237,9 @@ def vertical(font, tpl, lines_or_n, sub_inline=False):
     for f in factors:
         body_bases.append(cur_base)
         cur_base += f * line_h
-    # 正文末行基线 -> 署名基线 = 2.0U（240.00 px；factors 末项为 1.0，故再加 1.0*line_h）
-    sign_base = cur_base + 1.0 * line_h
+    # v2.15：正文末行基线 -> 署名基线 = sign_gap_u * 1U（默认 1.0U = 120.00 px；cur_base 已为末行 + 1.0U）
+    sign_gap_u = float(tpl.get("sign_gap_u", 1.0))
+    sign_base = cur_base + (sign_gap_u - 1.0) * line_h
 
     # 整体底边 = 署名行框底边 + bottom_u * 1U（近体诗 1.0U = 120 px，宋词 0）
     base_to_bottom = line_h / 2 - beta * bs
@@ -436,7 +437,7 @@ def build(cfg, font, marks_override=None):
     sign = cfg.get("sign", "")
     sign_size = tpl["sign_size"] * S
     sl, sr = edges(font, sign, sign_size, axis=True, rule="ink") if sign.strip() else (0.0, 0.0)
-    lay["sign"] = place(font, sign, sign_size, cx - (sl + sr) / 2, v["sign"], axis=True, role="署名")
+    lay["sign"] = place(font, sign, sign_size, cx - (sl + sr) / 2, v["sign"], axis=True, role="署名", opacity=float(tpl.get("sign_opacity", 1.0)))
 
     for i, (line, ms) in enumerate(zip(lines, marks)):
         for k in sorted(ms):

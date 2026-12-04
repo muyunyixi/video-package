@@ -153,6 +153,7 @@ def recheck(img, lay):
     dark = sub_dark_map(a, lay) if lay["sub_box"] else None
     rows = []
     for el in text_elements(lay):
+        el_op = float(el.get("opacity", 1.0))
         if el is lay["rule"]:
             continue
         wins = glyph_windows(el["glyphs"])

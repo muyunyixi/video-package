@@ -91,7 +91,8 @@ def to_svg(lay, font, with_marks=True, with_bg_plugins=True):
         p.append("</g>")
     for el in text_elements(lay):
         k = el["size"] / font.upm
-        p.append(f'<g fill="{el["color"]}">')
+        op_attr = f' fill-opacity="{el["opacity"]:.4f}"' if el.get("opacity", 1.0) < 0.999 else ""
+        p.append(f'<g fill="{el["color"]}"{op_attr}>')
         for g in el["glyphs"]:
             if g["ink"] is None:
                 continue
