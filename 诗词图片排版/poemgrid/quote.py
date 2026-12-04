@@ -1,4 +1,4 @@
-"""小红书瀑布流大字金句封面图生成模块（v2.12）。
+"""小红书瀑布流大字金句封面图生成模块（v2.13）。
 
 规范要点：
 - 触发逻辑：优先读取配置中的 `quote`（字符串或列表）；未指定时自动提取正文中 `[...]` 标黄金句。
@@ -108,6 +108,18 @@ def build_quote(cfg, lay, font):
         L.place(font, t, q_size, starts[i], baselines[i], axis=True, color=QUOTE["color"], role=f"金句第{i + 1}行")
         for i, t in enumerate(lines)
     ]
+    # v2.13：大字金句封面网格排好后，整块按最左至最右墨迹在画布中线 720 绝对居中
+    q_inks = [g["ink"] for el in els for g in el["glyphs"] if g["ink"]]
+    if q_inks:
+        q_dx = cx - (min(ik[0] for ik in q_inks) + max(ik[2] for ik in q_inks)) / 2.0
+        starts = [s + q_dx for s in starts]
+        for el in els:
+            el["x_left"] += q_dx
+            for g in el["glyphs"]:
+                g["x"] += q_dx
+                g["cell"] = (g["cell"][0] + q_dx, g["cell"][1] + q_dx)
+                if g["ink"]:
+                    g["ink"] = (g["ink"][0] + q_dx, g["ink"][1], g["ink"][2] + q_dx, g["ink"][3])
 
     # 4. 右上角角标：优先沿用主图角标；若主图未启且未显式关闭，则默认用 40% 瘦竹新月
     pcfg = cfg.get("plugins", {})
@@ -152,7 +164,8 @@ def to_quote_svg(qlay, font):
             if g["ink"] is None:
                 continue
             d = font.glyph(g["ch"])["path"]
-            p.append(f'<path transform="translate({g["x"]:.4f} {g["y"]:.4f}) scale({k:.8f} {-k:.8f})" d="{d}"/>')
+            fill_attr = f' fill="{g["color"]}"' if g.get("color") and g["color"] != el["color"] else ""
+            p.append(f'<path{fill_attr} transform="translate({g["x"]:.4f} {g["y"]:.4f}) scale({k:.8f} {-k:.8f})" d="{d}"/>')
         p.append("</g>")
     p.append("</svg>")
     return "\n".join(p)

@@ -122,7 +122,7 @@ def cells(font, text, size, axis=True):
 def edges(font, text, size, axis=True, rule="mixed"):
     """一行的左右边界（相对行起点）。
 
-    rule="mixed"（v2.12）：行首汉字取字格左缘、标点取墨迹左缘；行尾汉字取字格外缘，
+    rule="mixed"（v2.13）：行首汉字取字格左缘、标点取墨迹左缘；行尾汉字取字格外缘，
     行尾只要是标点一律统一按标准句号「。」在末格居中后的墨迹右缘折算（正文与金句封面共用），
     保证等字数行无论以「。，？！；」或双标点结尾，所有字格 100% 上下严格对齐且永不拉偏 x0。
     rule="ink"：两端都取墨迹（署名用：按看得见的字绝对居中）。
@@ -135,7 +135,7 @@ def edges(font, text, size, axis=True, rule="mixed"):
     ink_r = c1["left"] + c1["pen"] + g1["xmax"] * k
     if rule == "ink":
         return ink_l, ink_r
-    # v2.12：行首标点按墨迹左缘，行尾标点统一按标准句号「。」在末格居中后的墨迹右缘折算
+    # v2.13：行首标点按墨迹左缘，行尾标点统一按标准句号「。」在末格居中后的墨迹右缘折算
     left = ink_l if PUNCT.search(c0["ch"]) else c0["left"]
     if PUNCT.search(c1["ch"]):
         g_dot = font.glyph("。")
@@ -148,11 +148,15 @@ def edges(font, text, size, axis=True, rule="mixed"):
 
 def _normalize_align(val):
     v = str(val).strip().lower()
+    if v in ("auto", "自动"):
+        return "auto"
     if v in ("left", "左对齐", "左"):
         return "left"
+    if v in ("block", "块左齐居中", "块居中", "整体居中"):
+        return "block"
     if v in ("center", "居中", "每行居中"):
         return "center"
-    raise ValueError(f"不认识的 body_align：{val}（写 center / 居中 或 left / 左对齐）")
+    raise ValueError(f"不认识的 body_align：{val}（写 auto / 自动、center / 居中、block / 块左齐居中 或 left / 左对齐）")
 
 
 def place(font, text, size, x_left, baseline, axis=True, color=T.WHITE, role="", yellow_cols=None):
@@ -221,10 +225,10 @@ def vertical(font, tpl, lines_or_n, sub_inline=False):
         base[name] = y + top_to_base(s, lh)
         y += s * lh
 
-    # 单行模式：主标题基线 -> 正文首行 = 2.0U（240 px）；双行模式：副标题基线 -> 正文首行 = 1.8U（216 px）
+    # v2.13：单行与双行模式全面统一，标题区末行基线 -> 正文首行基线 = 1.8U（216.00 px）
     if sub_inline:
         box = tpl.get("sub_box") or {}
-        gap_u = float(box.get("inline_to_body_u", 2.0))
+        gap_u = float(box.get("inline_to_body_u", 1.8))
         b0_base = base["title"] + gap_u * line_h
     else:
         b0_base = base["sub"] + tpl.get("sub_to_body_u", 1.8) * line_h
@@ -279,8 +283,20 @@ def build(cfg, font, marks_override=None):
     cx = T.OUT_W / 2
     std_l, std_r = edges(font, "一" * 7 + "，" + "一" * 7 + "。", body_size)
     x0 = cx - (std_l + std_r) / 2
+    # v2.13 自动分流：非空行字数差 <= 2 字时自动走 block（先左对齐再按最宽行整块居中）；
+    # 差 >= 3 字时走 center（每行各自居中）；满排 16 字中调/长调可显式写 left（对齐 x0 = 93.34 px）
+    non_empty_lens = [len(t) for t in texts if t]
+    if align == "auto":
+        span_diff = (max(non_empty_lens) - min(non_empty_lens)) if non_empty_lens else 0
+        align = "block" if span_diff <= 2 else "center"
+
     if align == "left":                            # 左对齐：每行第 1 个字格左缘固定在 x0（93.34 px）
         starts = [x0] * n
+    elif align == "block":                         # 块左齐居中：所有行左缘对齐最宽行居中后的左缘
+        valid_bnds = [b for b in bnds if b is not None]
+        widest_b = max(valid_bnds, key=lambda b: b[1] - b[0])
+        block_x = cx - (widest_b[0] + widest_b[1]) / 2
+        starts = [block_x if b else cx for b in bnds]
     else:                                          # 居中：每行各自在画布中线 720 居中
         starts = [cx - (b[0] + b[1]) / 2 if b else cx for b in bnds]
 
@@ -289,8 +305,7 @@ def build(cfg, font, marks_override=None):
     lines = []
     for i, t in enumerate(texts):
         lines.append(place(font, t, body_size, starts[i], v["body"][i], role=f"正文第{i + 1}行", yellow_cols=yellows[i]))
-    lay["body"] = lines
-    # v2.9 版心红线校验：正文任何一行有效边界严禁越过 [x0, x_right]（16 字标准行版心）
+    # v2.9 版心红线校验（在整块墨迹微调前按标准网格宽校验 16 字版心上限）
     x_right = T.OUT_W - x0
     overflow_lines = []
     for i, (t, b) in enumerate(zip(texts, bnds)):
@@ -301,6 +316,22 @@ def build(cfg, font, marks_override=None):
         if eff_l < x0 - 0.5 or eff_r > x_right + 0.5:
             overflow_lines.append(dict(row=i, text=t, left=eff_l, right=eff_r, x0=x0, x_right=x_right))
     lay["overflow_lines"] = overflow_lines
+
+    # v2.13：任何需要居中的整体（center / block）在网格排好后，统一按整块最左至最右墨迹在画布中线 720 绝对居中
+    if align in ("center", "block"):
+        all_inks = [g["ink"] for l in lines if l["text"] for g in l["glyphs"] if g["ink"]]
+        if all_inks:
+            b_dx = cx - (min(ik[0] for ik in all_inks) + max(ik[2] for ik in all_inks)) / 2.0
+            for l in lines:
+                if not l["text"]:
+                    continue
+                l["x_left"] += b_dx
+                for g in l["glyphs"]:
+                    g["x"] += b_dx
+                    g["cell"] = (g["cell"][0] + b_dx, g["cell"][1] + b_dx)
+                    if g["ink"]:
+                        g["ink"] = (g["ink"][0] + b_dx, g["ink"][1], g["ink"][2] + b_dx, g["ink"][3])
+    lay["body"] = lines
 
     # 视觉插件（v2.7：仅保留右上角固定装饰角标 ornament；大字藏锋/水印词序/正文选中底衬已封存，代码保留在 plugins.py 中不再调用）
     pcfg = cfg.get("plugins", {})
@@ -316,7 +347,7 @@ def build(cfg, font, marks_override=None):
     def ink_c(ls):
         gl = [g for l in ls for g in l["glyphs"] if g["ink"]]
         return (min(g["ink"][0] for g in gl) + max(g["ink"][2] for g in gl)) / 2 - cx
-    lay["ink_offset"] = [ink_c(inked)] if align == "left" else [ink_c([l]) for l in inked]
+    lay["ink_offset"] = [ink_c(inked)] if align in ("left", "block") else [ink_c([l]) for l in inked]
     # v2.10 大标题视觉左齐：整行按网格排好后，整体左移使主标题最左一笔墨迹精确贴齐主左轴 x0（与书签条暖金竖线共线）
     title_el = place(font, cfg["title"], tpl["title"][0] * S, x0, v["title"], role="主标题")
     t_inks = [g["ink"][0] for g in title_el["glyphs"] if g["ink"]]
@@ -339,7 +370,7 @@ def build(cfg, font, marks_override=None):
     k = sub_size / font.upm
     box_h = (font.ascent - font.descent) * k + 2 * pad_y
 
-    # v2.12 单行副标题按墨迹定外边距（内部仍严格网格排）：
+    # v2.13 单行副标题按墨迹定外边距（内部仍严格网格排）：
     # 最左墨迹距暖金竖杠右缘 = pad_l（18.0 px），底条右缘距最右墨迹 = pad_r（18.0 px）
     if sub_text:
         sub_cs, sub_w = cells(font, sub_text, sub_size)
@@ -354,29 +385,46 @@ def build(cfg, font, marks_override=None):
         sub_ink_l, sub_ink_span = 0.0, 0.0
     nat_w = bar_w + pad_l + sub_ink_span + pad_r
 
+    def _adjust_sub_trailing_tone_punct(sub_el):
+        """v2.13：副标题末尾为语气标点（？/！）时，令其与前字墨迹净缝等于 pad_r（18.0 px），实现左右墨迹等距。"""
+        inked_gs = [g for g in sub_el["glyphs"] if g["ink"] is not None]
+        if len(inked_gs) >= 2 and inked_gs[-1]["ch"] in ("？", "！", "?", "!"):
+            g_prev, g_last = inked_gs[-2], inked_gs[-1]
+            cur_gap = g_last["ink"][0] - g_prev["ink"][2]
+            dx = pad_r - cur_gap
+            g_last["x"] += dx
+            g_last["cell"] = (g_last["cell"][0] + dx, g_last["cell"][1] + dx)
+            g_last["ink"] = (g_last["ink"][0] + dx, g_last["ink"][1], g_last["ink"][2] + dx, g_last["ink"][3])
+            return g_last["ink"][2] - inked_gs[0]["ink"][0]
+        return sub_ink_span
+
     if not sub_text:
         v["sub"] = v["title"]
         lay["sub"] = place(font, "", sub_size, x0, v["title"], color=box["text_color"], role="副标题")
     elif sub_inline:
-        # v2.11/v2.12 单行模式（<=4 字）：复用书签条样式，置于主标题末字格右缘 + 28 px，底边脚齐主标题墨迹下缘
+        # v2.11/v2.13 单行模式（<=4 字）：复用书签条样式，置于主标题末字格右缘 + 28 px，底边脚齐主标题墨迹下缘
         t_inks_bot = [g["ink"][3] for g in lay["title"]["glyphs"] if g["ink"]]
         title_ink_bot = max(t_inks_bot) if t_inks_bot else v["title"]
         box_y = title_ink_bot - box_h
         sub_base = box_y + pad_y + font.ascent * k
         v["sub"] = sub_base
         box_x = lay["title"]["x_left"] + lay["title"]["width"] + float(box.get("inline_gap_px", 28.0))
-        lay["sub"] = place(font, sub_text, sub_size, (box_x + bar_w + pad_l) - sub_ink_l, sub_base, color=box["text_color"], role="副标题")
+        sub_el = place(font, sub_text, sub_size, (box_x + bar_w + pad_l) - sub_ink_l, sub_base, color=box["text_color"], role="副标题")
+        adj_span = _adjust_sub_trailing_tone_punct(sub_el)
+        lay["sub"] = sub_el
         lay["sub_box"] = dict(
-            x=box_x, y=box_y, w=nat_w, h=box_h,
+            x=box_x, y=box_y, w=bar_w + pad_l + adj_span + pad_r, h=box_h,
             color=box["color"], opacity=box["opacity"],
             bar_color=box.get("bar_color"), bar_opacity=box.get("bar_opacity", 1.00), bar_width=bar_w,
         )
     else:
-        # v2.11/v2.12 双行模式（>4 字）：书签条左齐 x0，宽度保底不小于主标题视觉宽度（墨迹右缘 - x0）
+        # v2.11/v2.13 双行模式（>4 字）：书签条左齐 x0，宽度保底不小于主标题视觉宽度（墨迹右缘 - x0）
         t_inks_r = [g["ink"][2] for g in lay["title"]["glyphs"] if g["ink"]]
         title_vis_w = (max(t_inks_r) - x0) if t_inks_r else lay["title"]["width"]
-        box_w = max(nat_w, title_vis_w)
-        lay["sub"] = place(font, sub_text, sub_size, (x0 + bar_w + pad_l) - sub_ink_l, v["sub"], color=box["text_color"], role="副标题")
+        sub_el = place(font, sub_text, sub_size, (x0 + bar_w + pad_l) - sub_ink_l, v["sub"], color=box["text_color"], role="副标题")
+        adj_span = _adjust_sub_trailing_tone_punct(sub_el)
+        box_w = max(bar_w + pad_l + adj_span + pad_r, title_vis_w)
+        lay["sub"] = sub_el
         top = v["sub"] - font.ascent * k - pad_y
         lay["sub_box"] = dict(
             x=x0, y=top, w=box_w, h=box_h,

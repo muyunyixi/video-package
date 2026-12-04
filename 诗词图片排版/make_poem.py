@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""诗词图片排版：按诗词内容生成 1440×1920 的诗词图（v2.12 统一红底 #900202、1U=120px 纯网格纵向规范）。
+"""诗词图片排版：按诗词内容生成 1440×1920 的诗词图（v2.13 统一红底 #900202、1U=120px 纯网格纵向规范）。
 
 用法：
   python make_poem.py poems/绝句-春天停下了么.toml
@@ -31,6 +31,7 @@ from poemgrid.check import check_copy_rules              # noqa: E402
 from poemgrid.layout import build, parse_line           # noqa: E402
 from poemgrid.measure import analyze_reference, mark_gaps, recheck  # noqa: E402
 from poemgrid.quote import build_quote, to_quote_svg    # noqa: E402
+from poemgrid.plugins import apply_baimiao_overlay    # noqa: E402
 from poemgrid.render import rasterize, to_svg           # noqa: E402
 
 DEFAULT_FONT = os.path.normpath(os.path.join(HERE, "..", "公共", "汇文明朝体.otf"))
@@ -67,7 +68,7 @@ def report(cfg, lay, out_png, rows, marks, ref, mark_source, copy_chk=None, quot
     L.append("")
     L.append("一、版式（输出像素）")
     L.append(f"  主左轴 x0 = {lay['x0']:.2f}（固定按 16 字标准行对齐；本篇最宽一行字格宽 {lay['wmax']:.2f}）；"
-             f"正文{'左对齐于主左轴 x0（body_align=left）' if lay['align'] == 'left' else '每行各自居中（body_align=center）'}（首格 x = {min(l['x_left'] for l in lay['body'] if l['text']):.2f}）")
+             f"正文{'左对齐于主左轴 x0（body_align=left）' if lay['align'] == 'left' else ('先左对齐再整块居中（body_align=block）' if lay['align'] == 'block' else '每行各自居中（body_align=center）')}（首格 x = {min(l['x_left'] for l in lay['body'] if l['text']):.2f}）")
     offs = lay["ink_offset"]
     warn = "  ← 偏右超过 4 px，首字左边留白大，看看要不要处理" if max(offs) > 4 else ""
     L.append("  看得见的正文墨迹中心离画布中线：" + "、".join(fmt(o) for o in offs) + " px（总是略偏右，是首字左留白的一半）" + warn)
@@ -217,6 +218,9 @@ def main():
     svg = to_svg(lay, font)
     img = rasterize(svg)
     out_png = os.path.join(args.out, f"{stem}.png")
+    baimiao_cfg = cfg.get('plugins', {}).get('baimiao')
+    if baimiao_cfg:
+        img = apply_baimiao_overlay(img, baimiao_cfg, x0=lay['x0'], base_dir=os.path.dirname(os.path.abspath(args.config)))
     img.save(out_png, optimize=False, compress_level=6)
     if args.svg:
         with open(os.path.join(args.out, f"{stem}.svg"), "w", encoding="utf-8") as f:
