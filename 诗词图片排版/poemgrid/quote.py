@@ -1,14 +1,14 @@
-"""小红书瀑布流大字金句封面图生成模块（v2.14）。
+"""小红书瀑布流大字金句封面图生成模块（v2.16）。
 
 规范要点：
 - 触发逻辑：优先读取配置中的 `quote`（字符串或列表）；未指定时自动提取正文中 `[...]` 标黄金句。
 - 画布与底图：1440×1920，统一纯正朱红 `#900202`；v2.14 起默认关闭右上角固定角标（与正文图共用同套宋画白描底图 `plugins.baimiao`）。
 - 排版规则：无署名、保留标点；单行字符串自动按分句标点（，；。？！）拆行；
   基准字号严格锁死 `144.0 px`、行距 `1.5` 倍（`216.0 px`），仅在最宽行超出安全宽 `1120.0 px` 时等比微缩。
-- 水平对齐（v2.14）：沿用网格排混合边界（行首汉字取字格左缘/标点取墨迹，行尾标点统一按标准句号折算）；
+- 水平对齐（v2.16）：沿用网格排混合边界（行首汉字取字格左缘/标点取墨迹，行尾标点统一按标准句号折算）；
   两行等长且单行字符数 `<= 6`（如五言/四言+标点）时，自动上行左移 0.5 格、下行右移 0.5 格（相对错开 1.0 格 = 144 px）；
   其余等长行统一左缘列对齐，不等长行每行各自居中；整块排好后按最左至最右墨迹在 720.00 px 绝对居中。
-- 纵向重心（v2.14）：取消底部 `1U` 上提，与正文统一在 `1920 px` 画布纯几何居中（`bottom_u = 0.0`）；复用白描底图时默认适度降透（`baimiao_opacity_scale = 0.78`），不抢 `144 px` 大字焦点。
+- 纵向重心（v2.16）：在 `1920 px` 整幅画布内以几何居中为基准默认光学上提 `1/3 U`（`40.00 px`，`y_top = (1920 - total_h) / 2 - 40.0`），兼顾小红书封面黄金视区；复用白描底图时默认比正文低 10%（`baimiao_opacity_scale = 0.90`），既避免封面配画发灰，又不抢 `144 px` 大字焦点。
 """
 
 import re
@@ -21,12 +21,12 @@ QUOTE = {
     "font_size_px": 144.0,     # 1/10 画布宽；全系列锁死 144 px（五言/七言字号绝对一致）
     "line_height": 1.5,        # 与正文 1.5 倍行距同源（144 × 1.5 = 216 px）
     "max_width_px": 1120.0,    # 左右至少各留 160 px 呼吸余白
-    "bottom_u": 0.0,           # v2.14：取消上提，与近体诗/宋词正文统一在 1920 px 画布纯几何居中
     "color": T.WHITE,
     "default_ornament": None,  # v2.14：封存右上角固定角标，默认关闭（与正文共用宋画白描底图）
     "stagger_max_chars": 6,    # v2.14：两行等长且单行字符数 <= 6（如五言+标点）自动错开 1.0 格
     "stagger_cells": 1.0,
-    "baimiao_opacity_scale": 0.78,  # v2.14：大字封面复用正文白描底图时的默认降透系数（可按画面审美微调）
+    "baimiao_opacity_scale": 0.90,  # v2.16：大字封面复用正文白描底图时默认比正文低 10%（兼顾清透度与大字焦点）
+    "optical_lift_px": 40.0,        # v2.16：大字封面默认光学上提 1/3 U（40.00 px）
 }
 
 # 按中文停顿标点拆分为带尾标点的分句
@@ -84,17 +84,16 @@ def build_quote(cfg, lay, font):
         q_size = q_size * (max_w / max_span)
         raw_bnds = [L.edges(font, t, q_size, axis=True) for t in lines]
 
-    # 2. 纵向定位：0 ~ (1920 - bottom_u * 120) 内垂直居中（默认 0~1800，上提 60 px）
+    # 2. 纵向定位（v2.16）：几何居中后默认光学上提 1/3 U（40.00 px）
     q_lh = float(QUOTE["line_height"])
     line_h = q_size * q_lh
-    body_1u_px = T.SONGCI["body"][0] * T.SONGCI["body"][1] * T.S  # 120.00 px
-    bottom_pad = float(QUOTE["bottom_u"]) * body_1u_px
     total_h = len(lines) * line_h
-    y_top = (T.OUT_H - bottom_pad - total_h) / 2.0
+    optical_lift = float(cfg.get("quote_optical_lift_px", QUOTE["optical_lift_px"]))
+    y_top = (T.OUT_H - total_h) / 2.0 - optical_lift
     top_to_base = line_h / 2.0 + font.beta * q_size
     baselines = [y_top + i * line_h + top_to_base for i in range(len(lines))]
 
-    # 3. 水平对齐（v2.14）：两行等长且单行字符数 <= 6 时自动错开 1.0 格；其余等长行统一左缘，不等长行各自居中
+    # 3. 水平对齐（v2.16）：两行等长且单行字符数 <= 6 时自动错开 1.0 格；其余等长行统一左缘，不等长行各自居中
     cx = T.OUT_W / 2.0
     same_len = len({len(t) for t in lines}) == 1
     stagger_opt = cfg.get("quote_stagger", "auto")

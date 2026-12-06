@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""诗词图片排版：按诗词内容生成 1440×1920 的诗词图（v2.15 统一红底 #900202、1U=120px 纯网格纵向规范）。
+"""诗词图片排版：按诗词内容生成 1440×1920 的诗词图（v2.16 统一红底 #900202、1U=120px 纯网格纵向规范）。
 
 用法：
   python make_poem.py poems/绝句-春天停下了么.toml
@@ -82,7 +82,7 @@ def report(cfg, lay, out_png, rows, marks, ref, mark_source, copy_chk=None, quot
         parts.append(f"横线 {v['rule']:.2f}")
     parts.append(f"副标题 {v['sub']:.2f}")
     parts.append("正文 " + " / ".join(f"{b:.2f}" for b, l in zip(v["body"], lay["body"]) if l["text"]))
-    parts.append(f"署名 {v['sign']:.2f}")
+    parts.append(f"署名 {v['sign']:.2f}" if lay["sign"]["text"] else f"署名 未启用（底缘按 +{v.get('bottom_gap_u', 1.8):.1f}U 居中）")
     L.append("  基线：" + "，".join(parts))
     if lay["sub_box"]:
         b = lay["sub_box"]

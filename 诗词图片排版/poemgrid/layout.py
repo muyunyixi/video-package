@@ -237,12 +237,15 @@ def vertical(font, tpl, lines_or_n, sub_inline=False):
     for f in factors:
         body_bases.append(cur_base)
         cur_base += f * line_h
-    # v2.15：正文末行基线 -> 署名基线 = sign_gap_u * 1U（默认 1.0U = 120.00 px；cur_base 已为末行 + 1.0U）
-    sign_gap_u = float(tpl.get("sign_gap_u", 1.0))
+    # v2.16：单行主副标题底缘边界 +1.8U（216.00 px），双行主副标题自动采用 +2.0U（240.00 px，轻提 12 px 平衡双行题头）
+    has_two_line_head = not sub_inline
+    sign_gap_u = float(tpl.get("sign_gap_u_two_line", 2.0)) if has_two_line_head else float(tpl.get("sign_gap_u", 1.8))
     sign_base = cur_base + (sign_gap_u - 1.0) * line_h
 
-    # 整体底边 = 署名行框底边 + bottom_u * 1U（近体诗 1.0U = 120 px，宋词 0）
-    base_to_bottom = line_h / 2 - beta * bs
+    # v2.16：整体底边 = 末行下方 (sign_gap_u + bottom_u)*1U + 署名底框补偿（严格按 sign_size 60×1.5 计算 = 32.68 px，有无署名 0.00 px 零位移）
+    sign_s = float(tpl.get("sign_size", bs))
+    sign_lh = sign_s * bl
+    base_to_bottom = sign_lh / 2 - beta * sign_s
     bottom_h = tpl.get("bottom_u", 0.0) * line_h
     total = sign_base + base_to_bottom + bottom_h
     y_off = (T.CANVAS_H_1X - total) / 2.0
@@ -250,6 +253,7 @@ def vertical(font, tpl, lines_or_n, sub_inline=False):
     out = {name: (base[name] + y_off) * T.S for name in ("title", "rule", "sub") if name in base}
     out["body"] = [(b + y_off) * T.S for b in body_bases]
     out["sign"] = (sign_base + y_off) * T.S
+    out["bottom_gap_u"] = sign_gap_u + float(tpl.get("bottom_u", 0.0))
     out["stack_1x"] = dict(total=total, top=y_off)
     return out
 
