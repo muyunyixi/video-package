@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""诗词图片排版：按诗词内容生成 1440×1920 的诗词图（v2.16 统一红底 #900202、1U=120px 纯网格纵向规范）。
+"""诗词图片排版：按诗词内容生成 1440×1920 的诗词图（v2.17 统一红底 #900202、1U=120px 纯网格纵向规范）。
 
 用法：
   python make_poem.py poems/绝句-春天停下了么.toml
@@ -21,6 +21,39 @@ import os
 import sys
 import tomllib
 import zipfile
+from datetime import datetime, timedelta, timezone
+from PIL import Image
+from PIL.ExifTags import Base as ExifBase, IFD as ExifIFD
+
+_TZ_BEIJING = timezone(timedelta(hours=8))
+
+
+def _beijing_now():
+    return datetime.now(_TZ_BEIJING)
+
+
+def _build_beijing_exif(dt_bj):
+    ts = dt_bj.strftime("%Y:%m:%d %H:%M:%S")
+    exif = Image.Exif()
+    exif[ExifBase.DateTime] = ts
+    exif_ifd = exif.get_ifd(ExifIFD.Exif)
+    exif_ifd[ExifBase.DateTimeOriginal] = ts
+    exif_ifd[ExifBase.DateTimeDigitized] = ts
+    exif_ifd[ExifBase.OffsetTime] = "+08:00"
+    exif_ifd[ExifBase.OffsetTimeOriginal] = "+08:00"
+    exif_ifd[ExifBase.OffsetTimeDigitized] = "+08:00"
+    return exif.tobytes()
+
+
+def _write_zip_beijing(z, src_path, arcname, dt_bj):
+    zi = zipfile.ZipInfo(
+        filename=arcname,
+        date_time=(dt_bj.year, dt_bj.month, dt_bj.day, dt_bj.hour, dt_bj.minute, dt_bj.second),
+    )
+    zi.compress_type = zipfile.ZIP_STORED
+    zi.external_attr = 0o644 << 16
+    with open(src_path, "rb") as f:
+        z.writestr(zi, f.read())
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -222,7 +255,9 @@ def main():
     baimiao_cfg = cfg.get('plugins', {}).get('baimiao')
     if baimiao_cfg:
         img = apply_baimiao_overlay(img, baimiao_cfg, x0=lay['x0'], base_dir=os.path.dirname(os.path.abspath(args.config)))
-    img.save(out_png, optimize=False, compress_level=6)
+    dt_bj = _beijing_now()
+    exif_bytes = _build_beijing_exif(dt_bj)
+    img.save(out_png, optimize=False, compress_level=6, exif=exif_bytes)
     if args.svg:
         with open(os.path.join(args.out, f"{stem}.svg"), "w", encoding="utf-8") as f:
             f.write(svg)
@@ -237,7 +272,7 @@ def main():
                 q_scale = float(cfg.get("quote_baimiao_opacity_scale", QUOTE["baimiao_opacity_scale"]))
                 q_img = apply_baimiao_overlay(q_img, baimiao_cfg, x0=lay["x0"], base_dir=os.path.dirname(os.path.abspath(args.config)), opacity_scale=q_scale)
             q_png = os.path.join(args.out, f"{stem}_金句.png")
-            q_img.save(q_png, optimize=False, compress_level=6)
+            q_img.save(q_png, optimize=False, compress_level=6, exif=exif_bytes)
             if args.svg:
                 with open(os.path.join(args.out, f"{stem}_金句.svg"), "w", encoding="utf-8") as f:
                     f.write(q_svg)
@@ -245,9 +280,9 @@ def main():
 
     if args.zip:
         with zipfile.ZipFile(os.path.join(args.out, f"{stem}.zip"), "w", zipfile.ZIP_STORED) as z:
-            z.write(out_png, os.path.basename(out_png))
+            _write_zip_beijing(z, out_png, os.path.basename(out_png), dt_bj)
             if quote_info:
-                z.write(quote_info["png"], os.path.basename(quote_info["png"]))
+                _write_zip_beijing(z, quote_info["png"], os.path.basename(quote_info["png"]), dt_bj)
 
     recheck_img = rasterize(to_svg(lay, font, with_bg_plugins=False)) if (lay.get("watermark") or lay.get("ornament") or lay.get("marginalia")) else img
     rows, marks = recheck(recheck_img, lay)
