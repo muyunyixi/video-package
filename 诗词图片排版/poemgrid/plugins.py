@@ -309,20 +309,28 @@ def build_marginalia(font, marg_cfg, x0):
     )
 
 
-# ---------------- 宋画工笔白描配画无损抠底合成（v2.14：支持天地双势多图层与亚像素 93.34 px 锚定） ----------------
+# ---------------- 宋画配画与暗房单色显影无损叠合（v2.18：支持白底白描与黑底光学实景双模式） ----------------
 BAIMIAO = {
+    "mode": "ink_white_bg",   # "ink_white_bg"（白底黑墨反相提Alpha）或 "darkroom_luma"（纯黑底银白实景暗房亮度显影）
     "color": "#FFFFFF",       # 主色纯白（允许在 #FFFFFF 与 #F9C06A 间按画面明暗层次自由调节透明度）
-    "opacity": 0.80,          # 主笔触推荐 0.65~0.85；底部远景/雨雪等可自由降透（如 0.20~0.45）表现虚实
+    "opacity": 0.80,          # 白描主笔触推荐 0.65~0.85；darkroom_luma 底部实景推荐 0.52~0.68
     "anchor": "top",          # "top"（上方主景）、"bottom"（下方衬景）或 "free"（全画布自由穿插）
     "top_px": 93.34,          # anchor="top" 时上缘天头基准线（严格对齐 x0 = 93.34 px）
     "bottom_px": 93.34,       # anchor="bottom" 时默认距底边距（93.34 px）；bleed_bottom=True 时直接贴底 1920 px
     "height_px": 600,         # 目标渲染高度（也可指定 width_px）
-    "width_px": None,         # 可选：按宽定高（底部横幅远景常用）
+    "width_px": None,         # 可选：按宽定高（底部横幅远景常用，如 1440 全宽出血）
     "bleed_right": True,      # 右侧出血至 1440 px；False 时默认收于主右轴 1346.66 px（或由 right_px / left_px 指定）
     "bleed_bottom": False,    # anchor="bottom" 且为 True 时直接从画布最底缘 1920 px 出血
     "left_px": None,          # 可选：显式指定左缘 x 坐标
     "right_px": None,         # 可选：显式指定右缘距画布右边距离
-    "boost": 1.28,            # 缩图后细线亮度微补系数
+    "boost": 1.28,            # ink_white_bg 缩图后细线亮度微补系数；darkroom_luma 默认自动按 1.0 处理
+    # v2.18 darkroom_luma 暗房显影可选参数：
+    "black_floor": 12.0,      # 黑场截断阈值（Rec.601 灰阶 <= 该值归零，剥离暗部底噪防污染 #900202）
+    "gamma": 0.90,            # 亮度映射伽马指数（<1 提亮暗部纹理，>1 压暗中灰增强高光反差）
+    "crop_watermark": 0.0,    # 底部/右侧按比例裁边去角标（如 0.045 表示各裁去 4.5%）
+    "crop_to_content": None,  # None 时 ink_white_bg=True、darkroom_luma=False
+    "top_feather_px": 0,      # 可选顶部柔化渐隐高度（如云海/烟霞设 24，平齐水天线设 0）
+    "level_horizon_row": None,# 可选：缩放后严格置零该行以上像素，防止高光溢出破坏水平线 0px 平齐
 }
 
 
@@ -343,22 +351,47 @@ def _apply_single_baimiao(base_img, baimiao_cfg, x0=93.34, base_dir=".", opacity
     if not os.path.isabs(img_path):
         img_path = os.path.normpath(os.path.join(base_dir, img_path))
     if not os.path.exists(img_path):
-        raise FileNotFoundError(f"找不到白描配画文件：{img_path}")
+        raise FileNotFoundError(f"找不到配画文件：{img_path}")
 
+    mode = str(cfg.get("mode", "ink_white_bg")).lower()
     art = Image.open(img_path).convert("L")
+    cw = float(cfg.get("crop_watermark", 0.0) or 0.0)
+    if cw > 0.0 and cw < 0.25:
+        aw0, ah0 = art.size
+        art = art.crop((0, 0, int(round(aw0 * (1.0 - cw))), int(round(ah0 * (1.0 - cw)))))
     aw, ah = art.size
     arr_g = np.asarray(art, dtype=np.float32)
-    ink_raw = np.clip((244.0 - arr_g) / 195.0, 0.0, 1.0)
-    ink_raw = np.power(ink_raw, 0.78)
-    ys, xs = np.where(ink_raw > 0.08)
-    if len(ys) == 0:
-        return base_img
-    y_min, y_max = int(ys.min()), int(ys.max()) + 1
-    x_min = int(xs.min())
-    x_max = aw if cfg.get("bleed_right", True) else int(xs.max()) + 1
-    ink_crop = ink_raw[y_min:y_max, x_min:x_max]
 
-    if cfg.get("width_px"):
+    if mode == "darkroom_luma":
+        bf = float(cfg.get("black_floor", 12.0))
+        gm = float(cfg.get("gamma", 0.90))
+        ink_raw = np.clip((arr_g - bf) / max(1.0, 255.0 - bf), 0.0, 1.0)
+        ink_raw = np.power(ink_raw, gm)
+        do_crop = cfg.get("crop_to_content")
+        if do_crop is None:
+            do_crop = False
+    else:
+        ink_raw = np.clip((244.0 - arr_g) / 195.0, 0.0, 1.0)
+        ink_raw = np.power(ink_raw, 0.78)
+        do_crop = cfg.get("crop_to_content")
+        if do_crop is None:
+            do_crop = True
+
+    if do_crop:
+        ys, xs = np.where(ink_raw > 0.08)
+        if len(ys) == 0:
+            return base_img
+        y_min, y_max = int(ys.min()), int(ys.max()) + 1
+        x_min = int(xs.min())
+        x_max = aw if cfg.get("bleed_right", True) else int(xs.max()) + 1
+        ink_crop = ink_raw[y_min:y_max, x_min:x_max]
+    else:
+        ink_crop = ink_raw
+
+    if cfg.get("width_px") and cfg.get("height_px") and isinstance(baimiao_cfg, dict) and ("width_px" in baimiao_cfg and "height_px" in baimiao_cfg):
+        target_w = int(round(float(cfg["width_px"])))
+        target_h = int(round(float(cfg["height_px"])))
+    elif cfg.get("width_px"):
         target_w = int(round(float(cfg["width_px"])))
         target_h = int(round(target_w * ink_crop.shape[0] / ink_crop.shape[1]))
     else:
@@ -388,13 +421,30 @@ def _apply_single_baimiao(base_img, baimiao_cfg, x0=93.34, base_dir=".", opacity
         paste_y = float(cfg.get("top_px", x0))
 
     im_m = Image.fromarray((ink_crop * 255.0).astype(np.uint8), mode="L").resize((target_w, target_h), Image.Resampling.LANCZOS)
-    a = np.clip((np.asarray(im_m, dtype=np.float32) / 255.0) * float(cfg.get("boost", 1.28)), 0.0, 1.0)
+    default_boost = 1.0 if mode == "darkroom_luma" else 1.28
+    user_boost = float(baimiao_cfg["boost"]) if (isinstance(baimiao_cfg, dict) and "boost" in baimiao_cfg) else default_boost
+    a = np.clip((np.asarray(im_m, dtype=np.float32) / 255.0) * user_boost, 0.0, 1.0)
 
-    # v2.14：亚像素平移确保 93.34 px 等小数锚点精确生效
+    if mode == "darkroom_luma":
+        h_row = cfg.get("level_horizon_row")
+        if h_row is not None:
+            h_idx = max(0, min(target_h, int(h_row)))
+            a[:h_idx, :] = 0.0
+        tf = int(cfg.get("top_feather_px", 0) or 0)
+        if tf > 0 and tf < target_h:
+            ramp = np.linspace(0.0, 1.0, tf, dtype=np.float32)[:, None]
+            a[:tf, :] *= ramp
+
+    # v2.14：亚像素平移确保 93.34 px 等小数锚点精确生效（整数坐标直接零插值贴合，保 0px 平齐）
     ix, iy = int(np.floor(paste_x)), int(np.floor(paste_y))
     fx, fy = paste_x - ix, paste_y - iy
-    pad_a = np.pad(a, ((1, 2), (1, 2)), mode="constant", constant_values=0.0)
-    shifted = np.clip(ndimage.shift(pad_a, shift=(fy, fx), order=1, mode="constant", cval=0.0), 0.0, 1.0)
+    if abs(fx) < 1e-4 and abs(fy) < 1e-4:
+        shifted = a
+        paste_ox, paste_oy = ix, iy
+    else:
+        pad_a = np.pad(a, ((1, 2), (1, 2)), mode="constant", constant_values=0.0)
+        shifted = np.clip(ndimage.shift(pad_a, shift=(fy, fx), order=1, mode="constant", cval=0.0), 0.0, 1.0)
+        paste_ox, paste_oy = ix - 1, iy - 1
     sh, sw = shifted.shape
 
     hex_c = str(cfg.get("color", "#FFFFFF")).lstrip("#")
@@ -405,7 +455,7 @@ def _apply_single_baimiao(base_img, baimiao_cfg, x0=93.34, base_dir=".", opacity
     rgba[:, :, 3] = np.clip(shifted * eff_op * 255.0, 0, 255).astype(np.uint8)
 
     ov = Image.new("RGBA", base_img.size, (0, 0, 0, 0))
-    ov.paste(Image.fromarray(rgba, mode="RGBA"), (ix - 1, iy - 1))
+    ov.paste(Image.fromarray(rgba, mode="RGBA"), (paste_ox, paste_oy))
     return Image.alpha_composite(base_img.convert("RGBA"), ov).convert("RGB")
 
 

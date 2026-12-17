@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""诗词图片排版：按诗词内容生成 1440×1920 的诗词图（v2.17 统一红底 #900202、1U=120px 纯网格纵向规范）。
+"""诗词图片排版：按诗词内容生成 1440×1920 的诗词图（v2.18 统一红底 #900202、1U=120px 纯网格纵向规范）。
 
 用法：
   python make_poem.py poems/绝句-春天停下了么.toml
@@ -66,6 +66,9 @@ from poemgrid.measure import analyze_reference, mark_gaps, recheck  # noqa: E402
 from poemgrid.quote import QUOTE, build_quote, to_quote_svg  # noqa: E402
 from poemgrid.plugins import apply_baimiao_overlay    # noqa: E402
 from poemgrid.render import rasterize, to_svg           # noqa: E402
+from poemgrid.woodblock import (                        # noqa: E402
+    build_woodblock, is_woodblock, prepare_artwork_bg, to_woodblock_svg,
+)
 
 DEFAULT_FONT = os.path.normpath(os.path.join(HERE, "..", "公共", "汇文明朝体.otf"))
 FLAG = 1.0   # 参考图对照里超过这个值（px）的标出来
@@ -233,28 +236,47 @@ def main():
         or parse_line(s, return_all=True)[3]
         for s in cfg["body"]
     )
-    lay = build(cfg, font)
-    ref = None
-    mark_source = "按配置里的花括号/方括号/尖括号" if has_braces else "无"
-    if args.ref:
-        ref = analyze_reference(args.ref, lay, font)
-        if not has_braces and ref["detected"]:
-            lay = build(cfg, font, marks_override=ref["detected"])
-            mark_source = "从参考图识别"
-        elif has_braces and ref["detected"]:
-            want = {(i, k) for i, s in enumerate(cfg["body"]) for k in parse_line(s)[1]}
-            got = {(i, k) for i, ks in ref["detected"].items() for k in ks}
-            if want != got:
-                ref["warnings"].append("配置里标的小黄标和参考图上的不一样，按配置出图")
+    wb_mode = is_woodblock(cfg)
+    wb_warnings = []
+    if wb_mode:
+        lay = build_woodblock(cfg, font)
+        ref = None
+        mark_source = "版画模式：花括号/方括号统一朱砂红 #A62C2B 高亮" if has_braces else "无"
+        wb_cfg = (cfg.get("plugins") or {}).get("woodblock") or {}
+        art_path = wb_cfg.get("image") if isinstance(wb_cfg, dict) else None
+        if art_path:
+            bg_im, wb_warnings = prepare_artwork_bg(art_path, base_dir=os.path.dirname(os.path.abspath(args.config)))
+            svg = to_woodblock_svg(lay, font, transparent_bg=True)
+            fg_rgba = rasterize(svg, rgba=True)
+            img = Image.alpha_composite(bg_im, fg_rgba).convert("RGB")
+        else:
+            svg = to_woodblock_svg(lay, font, transparent_bg=False)
+            img = rasterize(svg)
+        out_png = os.path.join(args.out, f"{stem}.png")
+        baimiao_cfg = None
+    else:
+        lay = build(cfg, font)
+        ref = None
+        mark_source = "按配置里的花括号/方括号/尖括号" if has_braces else "无"
+        if args.ref:
+            ref = analyze_reference(args.ref, lay, font)
+            if not has_braces and ref["detected"]:
+                lay = build(cfg, font, marks_override=ref["detected"])
+                mark_source = "从参考图识别"
+            elif has_braces and ref["detected"]:
+                want = {(i, k) for i, s in enumerate(cfg["body"]) for k in parse_line(s)[1]}
+                got = {(i, k) for i, ks in ref["detected"].items() for k in ks}
+                if want != got:
+                    ref["warnings"].append("配置里标的小黄标和参考图上的不一样，按配置出图")
 
-    if lay["marks"]:
-        mark_gaps(lay, rasterize(to_svg(lay, font, with_marks=False)))
-    svg = to_svg(lay, font)
-    img = rasterize(svg)
-    out_png = os.path.join(args.out, f"{stem}.png")
-    baimiao_cfg = cfg.get('plugins', {}).get('baimiao')
-    if baimiao_cfg:
-        img = apply_baimiao_overlay(img, baimiao_cfg, x0=lay['x0'], base_dir=os.path.dirname(os.path.abspath(args.config)))
+        if lay["marks"]:
+            mark_gaps(lay, rasterize(to_svg(lay, font, with_marks=False)))
+        svg = to_svg(lay, font)
+        img = rasterize(svg)
+        out_png = os.path.join(args.out, f"{stem}.png")
+        baimiao_cfg = cfg.get('plugins', {}).get('baimiao')
+        if baimiao_cfg:
+            img = apply_baimiao_overlay(img, baimiao_cfg, x0=lay['x0'], base_dir=os.path.dirname(os.path.abspath(args.config)))
     dt_bj = _beijing_now()
     exif_bytes = _build_beijing_exif(dt_bj)
     img.save(out_png, optimize=False, compress_level=6, exif=exif_bytes)
@@ -284,9 +306,16 @@ def main():
             if quote_info:
                 _write_zip_beijing(z, quote_info["png"], os.path.basename(quote_info["png"]), dt_bj)
 
-    recheck_img = rasterize(to_svg(lay, font, with_bg_plugins=False)) if (lay.get("watermark") or lay.get("ornament") or lay.get("marginalia")) else img
-    rows, marks = recheck(recheck_img, lay)
-    copy_chk = check_copy_rules(cfg, lay)
+    if wb_mode:
+        recheck_img = rasterize(to_woodblock_svg(lay, font, transparent_bg=False))
+        rows, marks = [], []
+        copy_chk = check_copy_rules(cfg, lay)
+        if wb_warnings:
+            copy_chk["warnings"].extend(wb_warnings)
+    else:
+        recheck_img = rasterize(to_svg(lay, font, with_bg_plugins=False)) if (lay.get("watermark") or lay.get("ornament") or lay.get("marginalia")) else img
+        rows, marks = recheck(recheck_img, lay)
+        copy_chk = check_copy_rules(cfg, lay)
     text = report(cfg, lay, out_png, rows, marks, ref, mark_source, copy_chk, quote_info)
     with open(os.path.join(args.out, f"{stem}_报告.txt"), "w", encoding="utf-8") as f:
         f.write(text + "\n")

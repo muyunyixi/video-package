@@ -209,7 +209,7 @@ def _hex_to_rgb01(h):
     return tuple(int(h[i:i+2], 16) / 255.0 for i in (0, 2, 4))
 
 
-def _rasterize_cairo(svg):
+def _rasterize_cairo(svg, rgba=False):
     import cairo
     import xml.etree.ElementTree as ET
     root = ET.fromstring(svg)
@@ -311,13 +311,21 @@ def _rasterize_cairo(svg):
     render_node(root)
     surf.flush()
     out_buf = np.frombuffer(surf.get_data(), dtype=np.uint8).reshape((H, W, 4))
+    if rgba:
+        # Un-premultiply Cairo ARGB32 (BGRA in little-endian) to straight RGBA
+        a = out_buf[:, :, 3:4].astype(np.float32)
+        rgb = out_buf[:, :, [2, 1, 0]].astype(np.float32)
+        nz = a > 0
+        rgb = np.where(nz, np.clip(rgb * 255.0 / np.where(nz, a, 1.0), 0, 255), 0).astype(np.uint8)
+        rgba_arr = np.concatenate([rgb, out_buf[:, :, 3:4]], axis=2)
+        return Image.fromarray(rgba_arr, "RGBA")
     return Image.fromarray(out_buf[:, :, [2, 1, 0]], "RGB")
 
 
-def rasterize(svg):
+def rasterize(svg, rgba=False):
     try:
         import resvg_py
         png = resvg_py.svg_to_bytes(svg_string=svg)
-        return Image.open(io.BytesIO(bytes(png))).convert("RGB")
+        return Image.open(io.BytesIO(bytes(png))).convert("RGBA" if rgba else "RGB")
     except ImportError:
-        return _rasterize_cairo(svg)
+        return _rasterize_cairo(svg, rgba=rgba)

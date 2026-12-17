@@ -121,8 +121,9 @@ def build_quote(cfg, lay, font):
         starts = [cx - (b[0] + b[1]) / 2.0 for b in raw_bnds]
         align_mode = "per_line"
 
+    q_color = lay["tpl"].get("text_color", QUOTE["color"]) if lay.get("style") == "woodblock" else QUOTE["color"]
     els = [
-        L.place(font, t, q_size, starts[i], baselines[i], axis=True, color=QUOTE["color"], role=f"金句第{i + 1}行")
+        L.place(font, t, q_size, starts[i], baselines[i], axis=True, color=q_color, role=f"金句第{i + 1}行")
         for i, t in enumerate(lines)
     ]
     # v2.13/v2.14：大字金句封面网格排好后，整块按最左至最右墨迹在画布中线 720 绝对居中
