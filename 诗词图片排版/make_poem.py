@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""诗词图片排版：按诗词内容生成 1440×1920 的诗词图（v2.18 统一红底 #900202、1U=120px 纯网格纵向规范）。
+"""诗词图片排版：按诗词内容生成 1440×1920 的诗词图（v2.19 统一红底 #900202、1U=120px 纯网格纵向规范）。
 
 用法：
   python make_poem.py poems/绝句-春天停下了么.toml
@@ -245,7 +245,7 @@ def main():
         wb_cfg = (cfg.get("plugins") or {}).get("woodblock") or {}
         art_path = wb_cfg.get("image") if isinstance(wb_cfg, dict) else None
         if art_path:
-            bg_im, wb_warnings = prepare_artwork_bg(art_path, base_dir=os.path.dirname(os.path.abspath(args.config)))
+            bg_im, wb_warnings = prepare_artwork_bg(art_path, base_dir=os.path.dirname(os.path.abspath(args.config)), wb_cfg=wb_cfg, text_ink_bottom=lay["ink_bottom"])
             svg = to_woodblock_svg(lay, font, transparent_bg=True)
             fg_rgba = rasterize(svg, rgba=True)
             img = Image.alpha_composite(bg_im, fg_rgba).convert("RGB")
