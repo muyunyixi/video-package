@@ -1,14 +1,16 @@
-"""小红书瀑布流大字金句封面图生成模块（v2.17）。
+"""小红书瀑布流大字金句封面图生成模块（v3.0）。
 
 规范要点：
-- 触发逻辑：优先读取配置中的 `quote`（字符串或列表）；未指定时自动提取正文中 `[...]` 标黄金句。
-- 画布与底图：1440×1920，统一纯正朱红 `#900202`；v2.14 起默认关闭右上角固定角标（与正文图共用同套宋画白描底图 `plugins.baimiao`）。
+- 触发逻辑：优先读取配置中的 `quote`（字符串或列表）；未指定时自动提取正文中 `[...]` 高亮金句。
+- 画布与底图：1440×1920，自动继承正文底色与字色——v3.0 默认东方素纸纸雕模式为暖宣白 `#F4EFE6` + 暖炭墨 `#26211D`；
+  经典红底模式（`style = "classic"`）为纯正朱红 `#900202` + 纯白 `#FFFFFF`（自动复用正文同套宋画白描底图 `plugins.baimiao`）。
 - 排版规则：无署名、保留标点；单行字符串自动按分句标点（，；。？！）拆行；
   基准字号严格锁死 `144.0 px`、行距 `1.5` 倍（`216.0 px`），仅在最宽行超出安全宽 `1120.0 px` 时等比微缩。
-- 水平对齐（v2.16）：沿用网格排混合边界（行首汉字取字格左缘/标点取墨迹，行尾标点统一按标准句号折算）；
+- 水平对齐：沿用网格排混合边界（行首汉字取字格左缘/标点取墨迹，行尾标点统一按标准句号折算）；
   两行等长且单行字符数 `<= 6`（如五言/四言+标点）时，自动上行左移 0.5 格、下行右移 0.5 格（相对错开 1.0 格 = 144 px）；
   其余等长行统一左缘列对齐，不等长行每行各自居中；整块排好后按最左至最右墨迹在 720.00 px 绝对居中。
-- 纵向重心（v2.16）：在 `1920 px` 整幅画布内以几何居中为基准默认光学上提 `1/3 U`（`40.00 px`，`y_top = (1920 - total_h) / 2 - 40.0`），兼顾小红书封面黄金视区；复用白描底图时默认比正文低 10%（`baimiao_opacity_scale = 0.90`），既避免封面配画发灰，又不抢 `144 px` 大字焦点。
+- 纵向重心：在 `1920 px` 整幅画布内以几何居中为基准默认光学上提 `1/3 U`（`40.00 px`）；
+  经典红底复用白描底图时默认比正文低 10%（`baimiao_opacity_scale = 0.90`）。
 """
 
 import re
@@ -22,11 +24,11 @@ QUOTE = {
     "line_height": 1.5,        # 与正文 1.5 倍行距同源（144 × 1.5 = 216 px）
     "max_width_px": 1120.0,    # 左右至少各留 160 px 呼吸余白
     "color": T.WHITE,
-    "default_ornament": None,  # v2.14：封存右上角固定角标，默认关闭（与正文共用宋画白描底图）
-    "stagger_max_chars": 6,    # v2.14：两行等长且单行字符数 <= 6（如五言+标点）自动错开 1.0 格
+    "default_ornament": None,  # 封存右上角固定角标，默认关闭
+    "stagger_max_chars": 6,    # 两行等长且单行字符数 <= 6（如五言+标点）自动错开 1.0 格
     "stagger_cells": 1.0,
-    "baimiao_opacity_scale": 0.90,  # v2.16：大字封面复用正文白描底图时默认比正文低 10%（兼顾清透度与大字焦点）
-    "optical_lift_px": 40.0,        # v2.16：大字封面默认光学上提 1/3 U（40.00 px）
+    "baimiao_opacity_scale": 0.90,  # 经典红底复用正文白描底图时默认比正文低 10%
+    "optical_lift_px": 40.0,        # 大字封面默认光学上提 1/3 U（40.00 px）
 }
 
 # 按中文停顿标点拆分为带尾标点的分句
@@ -65,7 +67,8 @@ def resolve_quote_lines(cfg, lay):
         if seg:
             extracted.extend(_split_text_to_lines(seg))
     if extracted:
-        return extracted, "自动提取正文 [...] 标黄金句"
+        src = "自动提取正文 [...] 高亮金句" if lay.get("style") == "woodblock" else "自动提取正文 [...] 标黄金句"
+        return extracted, src
     return [], ""
 
 
@@ -84,7 +87,7 @@ def build_quote(cfg, lay, font):
         q_size = q_size * (max_w / max_span)
         raw_bnds = [L.edges(font, t, q_size, axis=True) for t in lines]
 
-    # 2. 纵向定位（v2.16）：几何居中后默认光学上提 1/3 U（40.00 px）
+    # 2. 纵向定位：几何居中后默认光学上提 1/3 U（40.00 px）
     q_lh = float(QUOTE["line_height"])
     line_h = q_size * q_lh
     total_h = len(lines) * line_h
@@ -93,7 +96,7 @@ def build_quote(cfg, lay, font):
     top_to_base = line_h / 2.0 + font.beta * q_size
     baselines = [y_top + i * line_h + top_to_base for i in range(len(lines))]
 
-    # 3. 水平对齐（v2.16）：两行等长且单行字符数 <= 6 时自动错开 1.0 格；其余等长行统一左缘，不等长行各自居中
+    # 3. 水平对齐：两行等长且单行字符数 <= 6 时自动错开 1.0 格；其余等长行统一左缘，不等长行各自居中
     cx = T.OUT_W / 2.0
     same_len = len({len(t) for t in lines}) == 1
     stagger_opt = cfg.get("quote_stagger", "auto")
@@ -126,7 +129,7 @@ def build_quote(cfg, lay, font):
         L.place(font, t, q_size, starts[i], baselines[i], axis=True, color=q_color, role=f"金句第{i + 1}行")
         for i, t in enumerate(lines)
     ]
-    # v2.13/v2.14：大字金句封面网格排好后，整块按最左至最右墨迹在画布中线 720 绝对居中
+    # 整块按最左至最右墨迹在画布中线 720 绝对居中
     q_inks = [g["ink"] for el in els for g in el["glyphs"] if g["ink"]]
     if q_inks:
         q_dx = cx - (min(ik[0] for ik in q_inks) + max(ik[2] for ik in q_inks)) / 2.0
@@ -139,7 +142,7 @@ def build_quote(cfg, lay, font):
                 if g["ink"]:
                     g["ink"] = (g["ink"][0] + q_dx, g["ink"][1], g["ink"][2] + q_dx, g["ink"][3])
 
-    # 4. 右上角角标（v2.14 默认关闭；仅在配置显式开启 ornament 时启用）
+    # 4. 右上角角标（默认关闭；仅在经典红底配置显式开启 ornament 时启用）
     pcfg = cfg.get("plugins", {})
     orn_opt = pcfg.get("ornament", cfg.get("ornament", QUOTE["default_ornament"]))
     orn = lay.get("ornament") if lay.get("ornament") is not None else P.build_ornament(orn_opt, lay["x0"])

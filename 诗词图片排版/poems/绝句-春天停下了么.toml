@@ -1,4 +1,5 @@
-# 体裁：近体诗（红底）或 宋词（蓝底）
+# 经典红底模式（#900202）：v3.0 通过 style = "classic" 显式选用
+style = "classic"
 mode = "近体诗"
 title = "绝句"
 subtitle = "春天停下了么"

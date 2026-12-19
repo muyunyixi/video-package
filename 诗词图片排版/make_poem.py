@@ -1,17 +1,23 @@
 #!/usr/bin/env python3
-"""诗词图片排版：按诗词内容生成 1440×1920 的诗词图（v2.19 统一红底 #900202、1U=120px 纯网格纵向规范）。
+"""诗词图片排版（v3.0）：按诗词内容生成 1440×1920 的诗词图。
+
+v3.0 默认采用「东方素纸纸雕」暖宣底 `#F4EFE6` 与多策略复合背景清洗引擎（`paper_lock = "auto"`）；
+经典纯正朱红底 `#900202`（1U=120px 网格排）完整保留，在 TOML 中写 `style = "classic"` 即可选用。
 
 用法：
-  python make_poem.py poems/绝句-春天停下了么.toml
-  python make_poem.py poems/绝句-春天停下了么.toml --ref 参考图.jpg
+  python make_poem.py poems/清平乐-春渡其一.toml --no-quote
+  python make_poem.py poems/清平乐-春渡其一.toml --no-quote --qa-debug
+  python make_poem.py poems/绝句-春天停下了么.toml --zip
 
 选项：
-  --ref 图     参考图（稿定设计导出的原图，或已经重排过的图）：另出一份偏差对照；
-               配置里没用花括号标小黄标时，从参考图识别小黄标在哪些字下面
-  --out 目录   输出目录，默认 output/
-  --font 路径  字体，默认仓库里的 公共/汇文明朝体.otf
-  --svg        另存 SVG（每个字都是轮廓）
-  --zip        另打一个只装 PNG 的 zip，方便手机下载
+  --ref 图       参考图（经典红底模式下另出一份偏差对照；未标花括号时从参考图识别小黄标）
+  --out 目录     输出目录，默认 output/
+  --font 路径    字体，默认仓库里的 公共/汇文明朝体.otf
+  --svg          另存 SVG（每个字都是轮廓）
+  --zip          另打一个只装 PNG 的 zip，方便手机下载
+  --strict       文案/副标题/背景质检有提醒时以非零状态码退出
+  --no-quote     跳过额外生成小红书大字金句封面图
+  --qa-debug     素纸纸雕配图模式下额外导出 2×2 复合清洗对照图、8× 差异热力图与 QA 指标 JSON
 
 配置文件（TOML）见 poems/ 里的例子。
 """
@@ -55,6 +61,7 @@ def _write_zip_beijing(z, src_path, arcname, dt_bj):
     with open(src_path, "rb") as f:
         z.writestr(zi, f.read())
 
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
@@ -89,8 +96,9 @@ def fmt(v):
     return f"{v:+.2f}"
 
 
-def report(cfg, lay, out_png, rows, marks, ref, mark_source, copy_chk=None, quote_info=None):
+def report(cfg, lay, out_png, rows, marks, ref, mark_source, copy_chk=None, quote_info=None, qa_info=None):
     tpl = lay["tpl"]
+    wb_mode = lay.get("style") == "woodblock"
     L = []
     n_lines = len(lay["body"])
     longest = max(len(l["text"]) for l in lay["body"])
@@ -104,11 +112,20 @@ def report(cfg, lay, out_png, rows, marks, ref, mark_source, copy_chk=None, quot
         L.append(f"金句封面：{quote_info['png']}（{ql['source']}，{len(ql['lines'])} 行，字号 {ql['size']:.1f} px{align_txt}，基线 {q_bases}）")
     L.append("")
     L.append("一、版式（输出像素）")
-    L.append(f"  主左轴 x0 = {lay['x0']:.2f}（固定按 16 字标准行对齐；本篇最宽一行字格宽 {lay['wmax']:.2f}）；"
-             f"正文{'左对齐于主左轴 x0（body_align=left）' if lay['align'] == 'left' else ('先左对齐再整块居中（body_align=block）' if lay['align'] == 'block' else '每行各自居中（body_align=center）')}（首格 x = {min(l['x_left'] for l in lay['body'] if l['text']):.2f}）")
+    if lay["align"] == "flow":
+        align_desc = "长调流式左对齐段排（body_align=flow，19 格版心+行尾标点悬挂）"
+    elif lay["align"] == "left":
+        align_desc = "左上盒左对齐于 x0（body_align=left，12 格安全盒）" if wb_mode else "左对齐于主左轴 x0（body_align=left）"
+    elif lay["align"] == "block":
+        align_desc = "先左对齐再整块居中（body_align=block）"
+    else:
+        align_desc = "每行各自居中（body_align=center）"
+    x0_note = "左上盒基准轴" if (wb_mode and lay["align"] == "left") else "固定按 16 字标准行对齐"
+    L.append(f"  主左轴 x0 = {lay['x0']:.2f}（{x0_note}；本篇最宽一行字格宽 {lay['wmax']:.2f}）；"
+             f"正文{align_desc}（首格 x = {min(l['x_left'] for l in lay['body'] if l['text']):.2f}）")
     offs = lay["ink_offset"]
-    warn = "  ← 偏右超过 4 px，首字左边留白大，看看要不要处理" if max(offs) > 4 else ""
-    L.append("  看得见的正文墨迹中心离画布中线：" + "、".join(fmt(o) for o in offs) + " px（总是略偏右，是首字左留白的一半）" + warn)
+    warn = "  ← 偏右超过 4 px，首字左边留白大，看看要不要处理" if (not wb_mode or lay["align"] != "left") and max(offs) > 4 else ""
+    L.append("  看得见的正文墨迹中心离画布中线：" + "、".join(fmt(o) for o in offs) + " px" + warn)
     s = [g for g in lay["sign"]["glyphs"] if g["ink"]]
     if s:
         L.append(f"  署名墨迹中心 {(s[0]['ink'][0] + s[-1]['ink'][2]) / 2:.2f}（按墨迹绝对居中）")
@@ -118,11 +135,21 @@ def report(cfg, lay, out_png, rows, marks, ref, mark_source, copy_chk=None, quot
         parts.append(f"横线 {v['rule']:.2f}")
     parts.append(f"副标题 {v['sub']:.2f}")
     parts.append("正文 " + " / ".join(f"{b:.2f}" for b, l in zip(v["body"], lay["body"]) if l["text"]))
-    parts.append(f"署名 {v['sign']:.2f}" if lay["sign"]["text"] else f"署名 未启用（底缘按 +{v.get('bottom_gap_u', 1.8):.1f}U 居中）")
+    if wb_mode:
+        parts.append(f"居中区 上方 60%（墨迹 y {lay['ink_top']:.1f}–{lay['ink_bottom']:.1f}）")
+    else:
+        parts.append(f"署名 {v['sign']:.2f}" if lay["sign"]["text"] else f"署名 未启用（底缘按 +{v.get('bottom_gap_u', 1.8):.1f}U 居中）")
     L.append("  基线：" + "，".join(parts))
     if lay["sub_box"]:
         b = lay["sub_box"]
         L.append(f"  副标题底块：x {b['x']:.2f}–{b['x'] + b['w']:.2f}，y {b['y']:.2f}–{b['y'] + b['h']:.2f}")
+    if qa_info:
+        sel = qa_info["selected"]
+        m = qa_info["metrics"][sel]
+        L.append(
+            f"  [背景清洗与质检] {qa_info['reason']} | text_max={m['text_max_delta']}，"
+            f"text_p99={m['text_p99_delta']}，pocket_p95={m['pocket_p95_delta']}，edge_loss={m['edge_loss']}"
+        )
     L.append("")
     L.append(f"二、高亮与小黄标（{mark_source}）")
     if lay.get("yellows") and any(lay["yellows"]):
@@ -131,7 +158,8 @@ def report(cfg, lay, out_png, rows, marks, ref, mark_source, copy_chk=None, quot
             if ys:
                 chars = "".join(lay["body"][idx]["glyphs"][k]["ch"] for k in sorted(ys))
                 y_parts.append(f"第{idx + 1}行「{chars}」")
-        L.append("  金句黄字（#F9C06A）：" + "、".join(y_parts))
+        hl_label = "  朱砂高亮（#A62C2B）：" if wb_mode else "  金句黄字（#F9C06A）："
+        L.append(hl_label + "、".join(y_parts))
     if lay.get("line_boxes"):
         for lb in lay["line_boxes"]:
             L.append(f"  [插件二·浅金底衬]（{lb['color']} {int(lb['opacity']*100)}%）：第{lb['row'] + 1}行「{lb['text']}」"
@@ -173,6 +201,8 @@ def report(cfg, lay, out_png, rows, marks, ref, mark_source, copy_chk=None, quot
         L.append(f"  {len(rows)} 个字：水平最大 {fmt(dx['dx'])}（{dx['el']}「{dx['ch']}」），"
                  f"竖直最大 {fmt(dy['dy'])}（{dy['el']}「{dy['ch']}」）")
         L.append("  水平超出 ±0.5 px：" + ("无" if not bad else "、".join(f"{r['el']}「{r['ch']}」{fmt(r['dx'])}" for r in bad)))
+    elif wb_mode:
+        L.append("  素纸纸雕模式采用矢量轮廓直出，正文墨迹与底图 2D 红线/留白纯净度已由自动门禁核验")
     if marks:
         L.append(f"  小黄标 {len(marks)} 个：水平最大 {fmt(max((m['dx'] for m in marks), key=abs))}，"
                  f"竖直最大 {fmt(max((m['dy'] for m in marks), key=abs))}")
@@ -196,7 +226,7 @@ def report(cfg, lay, out_png, rows, marks, ref, mark_source, copy_chk=None, quot
         L.append("  元素          基线Δy    左边Δx    右边Δx    字号（标准）")
         for e in ref["elements"]:
             flag = " ←" if max(abs(e["dy"]), abs(e["dL"]), abs(e["dR"])) > FLAG else ""
-            size = "—" if e["role"] == "横线" else f"{e['size']:.1f}（{e['size_std']:.1f}）"  # 横线太细，量不出字号
+            size = "—" if e["role"] == "横线" else f"{e['size']:.1f}（{e['size_std']:.1f}）"
             L.append(f"  {e['role']:<10}{fmt(e['dy']):>9} {fmt(e['dL']):>9} {fmt(e['dR']):>9}    {size}{flag}")
         if ref["sub_box"]:
             b = ref["sub_box"]
@@ -212,15 +242,16 @@ def report(cfg, lay, out_png, rows, marks, ref, mark_source, copy_chk=None, quot
 
 
 def main():
-    ap = argparse.ArgumentParser(description="诗词图片排版")
+    ap = argparse.ArgumentParser(description="诗词图片排版（v3.0）")
     ap.add_argument("config")
     ap.add_argument("--ref")
     ap.add_argument("--out", default=os.path.join(HERE, "output"))
     ap.add_argument("--font", default=DEFAULT_FONT)
     ap.add_argument("--svg", action="store_true")
     ap.add_argument("--zip", action="store_true")
-    ap.add_argument("--strict", action="store_true", help="文案/副标题规范检查有提醒时以非零状态码退出")
+    ap.add_argument("--strict", action="store_true", help="文案/副标题/质检有提醒时以非零状态码退出")
     ap.add_argument("--no-quote", action="store_true", help="跳过额外生成小红书大字金句封面图")
+    ap.add_argument("--qa-debug", action="store_true", help="素纸纸雕配图模式下导出 2×2 复合清洗对照图、8× 差异热力图与 QA 报告 JSON")
     args = ap.parse_args()
 
     cfg = load_cfg(args.config)
@@ -238,18 +269,30 @@ def main():
     )
     wb_mode = is_woodblock(cfg)
     wb_warnings = []
+    qa_info = None
     if wb_mode:
         lay = build_woodblock(cfg, font)
         ref = None
-        mark_source = "版画模式：花括号/方括号统一朱砂红 #A62C2B 高亮" if has_braces else "无"
+        mark_source = "素纸纸雕模式：花括号/方括号统一朱砂红 #A62C2B 高亮" if has_braces else "无"
         wb_cfg = (cfg.get("plugins") or {}).get("woodblock") or {}
         art_path = wb_cfg.get("image") if isinstance(wb_cfg, dict) else None
         if art_path:
-            bg_im, wb_warnings = prepare_artwork_bg(art_path, base_dir=os.path.dirname(os.path.abspath(args.config)), wb_cfg=wb_cfg, text_ink_bottom=lay["ink_bottom"])
+            qa_dir = os.path.join(args.out, f"{stem}_qa_debug") if args.qa_debug else None
+            bg_im, wb_warnings, qa_info = prepare_artwork_bg(
+                art_path,
+                base_dir=os.path.dirname(os.path.abspath(args.config)),
+                wb_cfg=wb_cfg,
+                text_ink_bottom=lay["ink_bottom"],
+                left_box=(lay.get("align") == "left"),
+                qa_debug_dir=qa_dir,
+                return_qa=True,
+            )
+            wb_warnings = list(lay.get("layout_warnings") or []) + list(wb_warnings)
             svg = to_woodblock_svg(lay, font, transparent_bg=True)
             fg_rgba = rasterize(svg, rgba=True)
             img = Image.alpha_composite(bg_im, fg_rgba).convert("RGB")
         else:
+            wb_warnings = list(lay.get("layout_warnings") or [])
             svg = to_woodblock_svg(lay, font, transparent_bg=False)
             img = rasterize(svg)
         out_png = os.path.join(args.out, f"{stem}.png")
@@ -274,9 +317,9 @@ def main():
         svg = to_svg(lay, font)
         img = rasterize(svg)
         out_png = os.path.join(args.out, f"{stem}.png")
-        baimiao_cfg = cfg.get('plugins', {}).get('baimiao')
+        baimiao_cfg = cfg.get("plugins", {}).get("baimiao")
         if baimiao_cfg:
-            img = apply_baimiao_overlay(img, baimiao_cfg, x0=lay['x0'], base_dir=os.path.dirname(os.path.abspath(args.config)))
+            img = apply_baimiao_overlay(img, baimiao_cfg, x0=lay["x0"], base_dir=os.path.dirname(os.path.abspath(args.config)))
     dt_bj = _beijing_now()
     exif_bytes = _build_beijing_exif(dt_bj)
     img.save(out_png, optimize=False, compress_level=6, exif=exif_bytes)
@@ -307,7 +350,6 @@ def main():
                 _write_zip_beijing(z, quote_info["png"], os.path.basename(quote_info["png"]), dt_bj)
 
     if wb_mode:
-        recheck_img = rasterize(to_woodblock_svg(lay, font, transparent_bg=False))
         rows, marks = [], []
         copy_chk = check_copy_rules(cfg, lay)
         if wb_warnings:
@@ -316,7 +358,7 @@ def main():
         recheck_img = rasterize(to_svg(lay, font, with_bg_plugins=False)) if (lay.get("watermark") or lay.get("ornament") or lay.get("marginalia")) else img
         rows, marks = recheck(recheck_img, lay)
         copy_chk = check_copy_rules(cfg, lay)
-    text = report(cfg, lay, out_png, rows, marks, ref, mark_source, copy_chk, quote_info)
+    text = report(cfg, lay, out_png, rows, marks, ref, mark_source, copy_chk, quote_info, qa_info=qa_info)
     with open(os.path.join(args.out, f"{stem}_报告.txt"), "w", encoding="utf-8") as f:
         f.write(text + "\n")
     print(text)

@@ -1,5 +1,5 @@
+# v3.0 默认主模式：东方素纸纸雕示例（省略 style 即默认启用）
 mode = "宋词"
-style = "woodblock"
 title = "定风波"
 subtitle = "桃子会给我寄橘子么"
 body = [
@@ -14,5 +14,6 @@ body = [
 quote = "春在舌尖，唤个好晴天。"
 
 [plugins.woodblock]
-# 填入 3:4 无字几何版画底图路径（上方 60% 纯暖宣白 #F4EFE6，下方 40% 几何版画）；留空则出纯暖宣白底
+# 填入 3:4 满出血无字纸雕底图路径（上方 60% 纯暖宣白 #F4EFE6，下方 <=45% 主体）；留空则出纯暖宣白底
 image = ""
+paper_lock = "auto"

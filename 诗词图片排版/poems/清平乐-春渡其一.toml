@@ -1,3 +1,4 @@
+# v3.0 默认主模式：东方素纸纸雕（省略 style 即生效）
 mode = "宋词"
 title = "清平乐"
 subtitle = "春渡其一"
@@ -8,3 +9,9 @@ body = [
   "少年归梦迢迢，花枝暗绾长刀。",
   "只恨此身无土，一船红雨过桥。",
 ]
+
+[plugins.woodblock]
+# 填入 3:4 纯哑光纸雕满出血底图路径（留空则出纯暖宣白 #F4EFE6）
+image = ""
+# 默认 "auto"：四路复合清洗（H/A/B/C）+ 边缘损伤率自动回调；可选 "hybrid" / "edge_aware" / "clean" / "calibrate" / "off"
+paper_lock = "auto"
